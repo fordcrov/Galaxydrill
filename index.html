@@ -159,38 +159,60 @@ function drillBehind(a,count){let dx=(a[0]+.5)*T-x,dy=(a[1]+.5)*T-y,len=Math.hyp
 
 let miningStyle='orbit',orbitDirection=1,orbitScanAt=-Infinity,orbitPickAt=-Infinity,orbitStuck=0;
 try{if(localStorage.getItem('galaxyMiningStyle')==='profit')miningStyle='profit'}catch(e){}
-const ORBIT_BINS=120,orbitRim=new Float32Array(ORBIT_BINS);
+const ORBIT_BINS=720,orbitRim=new Float32Array(ORBIT_BINS),orbitEdge=new Int32Array(ORBIT_BINS).fill(-1);
 let orbitMax=0,orbitGeometry=null;
 function angleBin(a){return Math.floor(((a%TAU+TAU)%TAU)/TAU*ORBIT_BINS)%ORBIT_BINS}
 function scanOrbit(t){
-if(!orbitGeometry){let radii=new Float32Array(N*N),bins=new Uint8Array(N*N);for(let k=0;k<grid.length;k++){let u=(k%N-C+.5)*T,v=(Math.floor(k/N)-C+.5)*T;radii[k]=Math.hypot(u,v);bins[k]=angleBin(Math.atan2(v,u))}orbitGeometry={radii,bins}}
-if(t-orbitScanAt<950)return;orbitScanAt=t;orbitRim.fill(0);orbitMax=0;
-let {radii,bins}=orbitGeometry;for(let k=0;k<grid.length;k++)if(grid[k]){let r=radii[k],i=bins[k];if(r>orbitRim[i])orbitRim[i]=r;if(r>orbitMax)orbitMax=r}
+if(!orbitGeometry){let radii=new Float32Array(N*N),bins=new Uint16Array(N*N);for(let k=0;k<grid.length;k++){let u=(k%N-C+.5)*T,v=(Math.floor(k/N)-C+.5)*T;radii[k]=Math.hypot(u,v);bins[k]=angleBin(Math.atan2(v,u))}orbitGeometry={radii,bins}}
+if(t-orbitScanAt<450)return;orbitScanAt=t;orbitRim.fill(0);orbitEdge.fill(-1);orbitMax=0;
+let {radii,bins}=orbitGeometry;for(let k=0;k<grid.length;k++)if(grid[k]){let r=radii[k],i=bins[k];if(r>orbitRim[i]){orbitRim[i]=r;orbitEdge[i]=k}if(r>orbitMax)orbitMax=r}
 }
 function rimAt(a,look=1){let i=angleBin(a),r=0;for(let j=-1;j<=look;j++)r=Math.max(r,orbitRim[(i+j*orbitDirection+ORBIT_BINS)%ORBIT_BINS]);return r}
 function orbitEnabled(){return ai&&miningStyle==='orbit'&&orbitMax>=110&&!manual}
 function orbitScore(i,j,value){
 if(!orbitEnabled())return value;
 let k=idx(i,j),r=orbitGeometry.radii[k],bin=orbitGeometry.bins[k],outer=orbitRim[bin];
-if(r<outer-65)return -1;
+if(r<outer-65)value*=.18;
 let a=Math.atan2(y,x),u=(i+.5)*T,v=(j+.5)*T,delta=Math.atan2(Math.sin(Math.atan2(v,u)-a),Math.cos(Math.atan2(v,u)-a))*orbitDirection;
 return Math.sqrt(Math.max(0,value))*(delta>=-.006?1.8:0.65)/(1+Math.max(0,outer-r)/25)
 }
 function setMiningStyle(mode){if(!['orbit','profit'].includes(mode))return;miningStyle=mode;try{localStorage.setItem('galaxyMiningStyle',mode)}catch(e){}target=null;route=[];manual=null;planAt=0;orbitScanAt=-Infinity;orbitPickAt=-Infinity;orbitStuck=0;if(view==='settings')settings();hud()}
 function aiSettings(){return '<div class="panel"><div class="muted">AUTO MINING STYLE</div><button class="wide '+(miningStyle==='orbit'?'active':'')+'" onclick="setMiningStyle(\'orbit\')">↻ Orbital sweep</button><p class="muted">Circle the planet while mining the outer rim, then gradually spiral inward.</p><button class="wide '+(miningStyle==='profit'?'active':'')+'" onclick="setMiningStyle(\'profit\')">◆ Profit hunter</button><p class="muted">Follow valuable ore veins, including deeper tunnels.</p></div>'}
+
+let orbitSurface=null,orbitSurfaceAt=-Infinity,orbitSurfaceWorld='';
+function findOrbitSurface(b,t){
+let world=s.p+':'+Number(s.starActive);
+if(orbitSurfaceWorld!==world){orbitSurfaceWorld=world;orbitSurface=null;orbitSurfaceAt=-Infinity}
+if(orbitSurface&&has(...orbitSurface)&&t-orbitSurfaceAt<140)return orbitSurface;
+if(t-orbitSurfaceAt<70)return orbitSurface&&has(...orbitSurface)?orbitSurface:null;
+orbitSurfaceAt=t;let radius=Math.min(300,Math.max(180,115*(1+b[3])+70)),n=Math.ceil(radius/T),ix=Math.floor(x/T),iy=Math.floor(y/T),best=radius*radius,found=null;
+for(let i=Math.max(-C,ix-n);i<Math.min(C,ix+n+1);i++)for(let j=Math.max(-C,iy-n);j<Math.min(C,iy+n+1);j++){
+if(!has(i,j))continue;let u=(i+.5)*T,v=(j+.5)*T,d=(u-x)**2+(v-y)**2;
+if(d>=best||!exposedBlock(i,j)||!clear(x,y,u,v))continue;best=d;found=[i,j]}
+if(!found){let closest=Infinity;for(let k of orbitEdge){if(k<0||!grid[k])continue;let i=k%N-C,j=Math.floor(k/N)-C,d=((i+.5)*T-x)**2+((j+.5)*T-y)**2;if(d<closest&&clear(x,y,(i+.5)*T,(j+.5)*T)){closest=d;found=[i,j]}}}
+orbitSurface=found;return found
+}
 function orbitStep(b,dt,t){
-let radius=Math.hypot(x,y),angle=Math.atan2(y,x),speed=100*(1+b[0]),look=orbitDirection*.025,desired=Math.max(42,rimAt(angle+look,2)+42);
-if(t-orbitPickAt>=250||!target||!has(...target)){target=localTarget(b);orbitPickAt=t}
+let radius=Math.hypot(x,y),angle=Math.atan2(y,x),speed=100*(1+b[0]),range=115*(1+b[3]),gap=Math.min(52,Math.max(36,range*.34)),surface=findOrbitSurface(b,t);
+let tx=-Math.sin(angle)*orbitDirection,ty=Math.cos(angle)*orbitDirection,ux=-Math.cos(angle),uy=-Math.sin(angle),distance=Infinity;
+if(surface){let dx=(surface[0]+.5)*T-x,dy=(surface[1]+.5)*T-y;distance=Math.hypot(dx,dy);if(distance>.01){ux=dx/distance;uy=dy/distance}}
 let hit=targetReachable(target,b);
+if(t-orbitPickAt>=150||(!hit&&t-orbitPickAt>=65)){target=localTarget(b);if(!target&&targetReachable(surface,b))target=surface;orbitPickAt=t;hit=targetReachable(target,b)}
 if(hit){beam=[(target[0]+.5)*T,(target[1]+.5)*T];fireAll(target,b,dt,t)}else beam=null;
-let step=speed*dt*(hit?.68:1),radial=Math.max(-step*.7,Math.min(step,(desired-radius)*.05)),nextR=Math.max(20,radius+radial),nextA=angle+orbitDirection*step/Math.max(radius,40);
-let nx=Math.cos(nextA)*nextR,ny=Math.sin(nextA)*nextR;
-if(!free(nx,ny)||!clear(x,y,nx,ny,true)){
-nx=x+Math.cos(angle)*step;ny=y+Math.sin(angle)*step;
-if(!free(nx,ny)||!clear(x,y,nx,ny,true)){nx=x+Math.cos(angle+orbitDirection*Math.PI/2)*step;ny=y+Math.sin(angle+orbitDirection*Math.PI/2)*step}}
-if(free(nx,ny)&&clear(x,y,nx,ny,true)){heading=Math.atan2(ny-y,nx-x)+Math.PI/2;x=nx;y=ny;orbitStuck=0}
-else{orbitStuck+=dt;if(orbitStuck>1.2){orbitDirection*=-1;orbitStuck=0;orbitPickAt=-Infinity}}
-route=trace?Array.from({length:6},(_,i)=>{let a=angle+orbitDirection*(i+1)*.025,r=Math.max(42,rimAt(a,1)+42);return [Math.cos(a)*r,Math.sin(a)*r]}):[];
+let correction=Number.isFinite(distance)?Math.max(-.8,Math.min(1.3,(distance-gap)/38)):1;
+let sweep=hit?(distance>range*.72?.32:.78):distance>range*.8?.05:.35;
+if(!surface){sweep=0;correction=1}
+let dx=tx*sweep+ux*correction,dy=ty*sweep+uy*correction,len=Math.hypot(dx,dy);
+let step=speed*dt,scale=Math.min(1,1/Math.max(.001,len)),nx=x+dx*scale*step,ny=y+dy*scale*step;
+function valid(u,v){return free(u,v)&&clear(x,y,u,v,true)}
+if(!valid(nx,ny)){
+let alternatives=[[tx,ty],[ux*correction,uy*correction],[-ux,-uy],[tx-ux*.65,ty-uy*.65]];
+let moved=false;for(let [ax,ay] of alternatives){let l=Math.hypot(ax,ay)||1,u=x+ax/l*step,v=y+ay/l*step;if(valid(u,v)){nx=u;ny=v;moved=true;break}}
+if(!moved){nx=x;ny=y}
+}
+if(Math.hypot(nx-x,ny-y)>.0001){heading=Math.atan2(ny-y,nx-x)+Math.PI/2;x=nx;y=ny;orbitStuck=0}
+else{orbitStuck+=dt;if(orbitStuck>1.2){orbitDirection*=-1;orbitStuck=0;orbitPickAt=-Infinity;orbitSurfaceAt=-Infinity}}
+route=trace?Array.from({length:6},(_,i)=>{let a=angle+orbitDirection*(i+1)*Math.min(.025,40/Math.max(radius,40)),r=Math.max(gap,rimAt(a,0)+gap);return [Math.cos(a)*r,Math.sin(a)*r]}):[];
 }
 
 function miningValue(i,j,b){let vlt=vaultAt(i,j);if(vlt&&exposedBlock(i,j)){let r=vaultLoot(vlt);return r.cr+r.units*prices[r.o]}let o=ore(i,j);return o<0?Math.max(1,1+b[2])*worldIncome(s.p)*(Date.now()<boostUntil?2:1):prices[o]*[1,1.6,1.25,1.1,2.5,2,1.4,3][typ()]*(1+b[6])*worldIncome(s.p)}
@@ -472,7 +494,7 @@ function starDestroyed(k){return k<s.systemsCleared}
 function canStartStar(){return s.p%10===0&&s.finished&&!s.starActive&&!starDestroyed(currentSystem())}
 function canTravel(p){if(p===s.p)return !s.finished&&!s.starActive;return p===s.p+1&&s.finished&&(s.p%10!==0||starDestroyed(currentSystem()))}
 
-function spawnNearSurface(restore=true){
+function spawnNearSurface(restore=true){orbitSurface=null;orbitSurfaceAt=-Infinity;
 let key=s.p+':'+Number(s.starActive),saved=restore&&s.shipPosition?.world===key?s.shipPosition:null;
 let px=saved&&Number.isFinite(saved.x)?saved.x:0,py=saved&&Number.isFinite(saved.y)?saved.y:worldRadius()+65;
 let nearby=null,nearest=Infinity;
