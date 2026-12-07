@@ -1,0 +1,3 @@
+package com.galaxydrill.game;
+import android.app.Activity;import android.os.Bundle;import android.webkit.WebView;
+public class MainActivity extends Activity { WebView web; public void onCreate(Bundle b){super.onCreate(b);getWindow().getDecorView().setSystemUiVisibility(5894);web=new WebView(this);web.getSettings().setJavaScriptEnabled(true);web.getSettings().setDomStorageEnabled(true);setContentView(web);web.loadUrl("file:///android_asset/index.html");} protected void onPause(){web.evaluateJavascript("save()",null);web.onPause();super.onPause();} protected void onResume(){super.onResume();web.onResume();} }
